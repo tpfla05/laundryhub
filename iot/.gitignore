@@ -1,0 +1,8 @@
+# 비밀값 (*.example.* 예시 파일만 올림)
+laundry_sensor/secrets.h
+server_config.py
+
+# 수집 데이터와 서버 상태 (원본이 커서 올리지 않음)
+data/
+*.bin
+__pycache__/
