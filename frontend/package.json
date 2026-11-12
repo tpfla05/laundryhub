@@ -1,0 +1,15 @@
+{
+  "name": "laundryhub-team-frontend",
+  "version": "3.0.0",
+  "private": true,
+  "description": "LaundryHub Premium App 3 — Frontend only (no backend or IoT files)",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node dev-server.mjs",
+    "dev": "node dev-server.mjs",
+    "check": "node --check dev-server.mjs && node --check public/app.js && node --check public/i18n.js && node --check public/sw.js"
+  }
+}
