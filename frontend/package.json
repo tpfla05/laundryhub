@@ -1,8 +1,8 @@
 {
   "name": "laundryhub-team-frontend",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "LaundryHub Premium App 2 — Frontend only (no backend or IoT files)",
+  "description": "LaundryHub Premium App 3 — Frontend only (no backend or IoT files)",
   "type": "module",
   "engines": {
     "node": ">=20"
