@@ -1,9 +1,4 @@
 *
 !.gitignore
-!train_baseline_10s.py
-!train_phases_60s.py
-!train_phases_sequence.py
 !spectral_features.py
-!train_phases_directional.py
 !4_train_phases_directional.py
-!5_train_phases_combined.py
