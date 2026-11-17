@@ -1,5 +1,2 @@
 *
 !.gitignore
-!train_baseline_10s.py
-!train_phases_60s.py
-!train_phases_sequence.py
