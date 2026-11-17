@@ -3,10 +3,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import get_engine
+from app.location_auth import router as auth_router
 from app.rooms import router as rooms_router
 
 
 app = FastAPI(title="LaundryHub API", version="0.1.0")
+app.include_router(auth_router)
 app.include_router(rooms_router)
 
 

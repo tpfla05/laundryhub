@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from hashlib import sha256
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Security
@@ -11,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.database import get_engine
+from app.tokens import hash_token
 
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
@@ -145,7 +145,7 @@ def narae_male_status(
     if credentials is None:
         raise unauthorized()
 
-    token_hash = sha256(credentials.credentials.encode("utf-8")).hexdigest()
+    token_hash = hash_token(credentials.credentials)
     room_id = get_settings().narae_male_room_id
 
     try:

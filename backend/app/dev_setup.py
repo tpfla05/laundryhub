@@ -2,15 +2,14 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from pathlib import Path
-from secrets import token_urlsafe
 
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.database import create_mysql_engine
+from app.tokens import issue_token
 
 
 DATABASE = "laundryhub_dev"
@@ -85,7 +84,7 @@ def seed_room(connection: Connection, now: datetime) -> int:
     return room_id
 
 
-def prepare() -> dict[str, int | str]:
+def prepare(*, with_token: bool = True) -> dict[str, int | str]:
     if get_settings().db_host not in {"localhost", "127.0.0.1", "::1"}:
         raise RuntimeError("Development setup requires a loopback DB_HOST.")
 
@@ -94,9 +93,7 @@ def prepare() -> dict[str, int | str]:
     if not marker:
         raise RuntimeError("Unable to find the start of the table definitions in schema.sql.")
 
-    token = token_urlsafe(32)
-    now = datetime.now(UTC).replace(microsecond=0)
-    expires_at = now + timedelta(hours=1)
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
     engine = create_mysql_engine(database=None)
     try:
         with engine.connect() as connection:
@@ -111,25 +108,25 @@ def prepare() -> dict[str, int | str]:
             connection.commit()
 
             with connection.begin():
-                room_id = seed_room(connection, now.replace(tzinfo=None))
-                connection.execute(
-                    text("INSERT INTO `user` (token_hash, token_expires_at) VALUES (:token_hash, :expires_at)"),
-                    {"token_hash": sha256(token.encode("utf-8")).hexdigest(), "expires_at": expires_at.replace(tzinfo=None)},
-                )
+                room_id = seed_room(connection, now)
+                result: dict[str, int | str] = {"database": DATABASE, "roomId": room_id}
+                if with_token:
+                    token, expires_at = issue_token(connection, timedelta(hours=1))
+                    result.update(token=token, expiresAt=expires_at.isoformat())
+    except SQLAlchemyError as exc:
+        original = exc.orig if hasattr(exc, "orig") else None
+        code = original.args[0] if getattr(original, "args", ()) else "unknown"
+        raise RuntimeError(f"MySQL setup failed (code {code}). Check MySQL and backend/.env.") from None
     finally:
         # Closing the MySQL session releases the setup lock.
         engine.dispose()
 
-    return {"database": DATABASE, "roomId": room_id, "token": token, "expiresAt": expires_at.isoformat()}
+    return result
 
 
 def main() -> None:
     try:
         result = prepare()
-    except SQLAlchemyError as exc:
-        original = getattr(exc, "orig", None)
-        code = original.args[0] if getattr(original, "args", ()) else "unknown"
-        raise SystemExit(f"MySQL setup failed (code {code}). Check MySQL availability and permissions.") from None
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from None
     print(json.dumps(result))
