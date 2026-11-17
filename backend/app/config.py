@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     db_name: str = "laundryhub"
     db_user: str = "root"
     db_password: SecretStr = SecretStr("")
+    narae_male_room_id: int | None = Field(default=None, gt=0)
 
 
 @lru_cache
