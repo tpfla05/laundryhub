@@ -1,8 +1,16 @@
 # 비밀값 (*.example.* 예시 파일만 올림)
 laundry_sensor/secrets.h
+raw_data_collect/secrets.h
 server_config.py
 
 # 수집 데이터와 서버 상태 (원본이 커서 올리지 않음)
 data/
 *.bin
+*.zip
 __pycache__/
+
+# 서버 실행 로그
+*log.txt
+
+# 깃에 올리지 않는 정리 폴더 (예전 버전·로그·압축본)
+_정리/

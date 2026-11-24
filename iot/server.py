@@ -1,22 +1,20 @@
 """
-런드리허브 수집 서버 (v6.1 - 원본 수신 /raw + 날짜/사이클 폴더 저장)
+런드리허브 수집 서버 (v8 - 생존 신호의 전송 실패 기록 저장)
 
-저장 위치 (server.py를 실행한 폴더 기준)
-  data/<수집 날짜 YYYY-MM-DD>/
-    <시작 시각 HHMMSS>_<기기>/               사이클마다 폴더 하나 (v6.1부터. 같은 초에 또 시작하면 _2, _3)
-      <기기>_<시작 시각>_raw.bin             사이클 원본 (CRC 맞는 묶음만, 같은 seq는 한 번만)
-      <기기>_<시작 시각>_eventlog.csv        펌웨어 이벤트 (received_at, boot_id, type, code, seq, esp_ms)
-      <기기>_<시작 시각>_timesync.csv        ESP 시각 → PC 시각 계산용 (received_at, boot_id, now_ms, nrec)
-      <기기>_<시작 시각>_raw.csv / _events.csv  raw_to_csv.py가 만드는 분석용 파일 (같은 폴더)
-    <기기>_heartbeat.csv                     그날 받은 생존 신호
-    <기기>_rms_1s.csv                        그날 1초 rms (생존 신호에 실려 옴, 대기 구간 포함)
-    <기기>_eventlog.csv                      사이클에 속하지 않는 이벤트 (부팅 등)
-    <기기>_summary.csv                       예전 펌웨어(lh-4.0) 요약값 (/data)
-  data/_cycles.json                          서버를 다시 켜도 사이클을 이어 붙이기 위한 상태 (지우지 말 것)
+저장 위치 (server.py를 실행한 폴더 기준, 날짜 = 서버가 받은 시각)
+  data/<YYYY-MM-DD>/
+    <기기>_raw.bin           그날 받은 원본 전부 (CRC 맞는 묶음만, 같은 boot_id+seq는 한 번만)
+                             한 묶음 = boot_id(u32 LE) 4바이트 + 펌웨어 묶음 1224바이트 = 1228바이트
+                             ※ 재전송 때문에 파일 안 순서가 seq 순서가 아닐 수 있음 → 분석할 때 (boot_id, seq)로 정렬
+    <기기>_cycles.csv        사이클 이벤트 START/SPIN/END 한 줄씩 (received_at, boot_id, type, code, seq, esp_ms, est_pc_time)
+    <기기>_eventlog.csv      그 밖의 이벤트 (BOOT 등), 칸은 cycles.csv와 같음
+    <기기>_timesync.csv      ESP 시각 → PC 시각 계산용 (received_at, boot_id, now_ms, nrec)
+    <기기>_heartbeat.csv     그날 받은 생존 신호
+    <기기>_rms_1s.csv        1초 rms (생존 신호에 실려 옴, 날짜는 각 값의 추정 시각)
+    <기기>_summary.csv       예전 펌웨어(lh-4.0) 요약값 (/data)
 
-  사이클 = 시작 판정 2분 전 ~ 종료 판정. 한 사이클의 파일은 모두 '시작한 날짜' 폴더에 모임 (자정을 넘겨도)
-  사이클 나누기: 종료 이벤트 seq를 넘는 묶음, boot_id가 바뀜, 묶음이 SPLIT_GAP개 넘게 빠짐 → 새 사이클
-  날짜 기준: 사이클 파일 = 첫 묶음의 추정 PC 시각 / 생존 신호·요약값 = 받은 시각 / 1초 rms = 각 값의 추정 시각
+  사이클 구간은 cycles.csv의 START seq ~ END seq로 raw.bin에서 잘라 씀 (같은 boot_id 안에서)
+  est_pc_time = 받은 시각 - now_ms + esp_ms (이 전송 기준 추정, 수 초 오차)
 
 [원본] POST /raw   (X-Token, X-Device 헤더 필요, 펌웨어 lh-5.0)
   본문(바이너리) = 머리 16바이트 + 이벤트 nev개(각 12) + 원본 묶음 nrec개(각 1224)
@@ -79,6 +77,19 @@ v6 변경점
 - /latest 응답에 "raw" 추가
 - 생존 신호의 rms_hex(1초 rms 기록)를 <기기>_rms_1s.csv에 저장 → 원본을 안 보낸 대기 구간 확인용
 - 모든 저장 파일을 data/<날짜>/ 폴더로 (위 '저장 위치')
+
+v7 변경점
+- 사이클별 폴더·_cycles.json 없앰. 원본은 data/<날짜>/<기기>_raw.bin 하나로 (날짜 = 받은 시각)
+  (예전엔 재부팅·END 이후 묶음·31묶음 넘는 공백·늦게 온 재전송마다 사이클 폴더가 새로 생겼음)
+- 묶음 앞에 boot_id 4바이트를 붙여 저장 (재부팅으로 seq가 다시 시작해도 구분)
+- 사이클 이벤트는 <기기>_cycles.csv에 한 줄씩. 같은 이벤트가 재전송되면 한 번만 기록
+- 중복 확인은 오늘·어제 파일 기준 (자정 직후 재전송 대비)
+
+v8 변경점 (2026-11-21)
+- 생존 신호의 전송 실패 기록(펌웨어 rc-1.1·rc-1.2)을 heartbeat.csv에 저장 (HB_TX_FIELDS)
+  예전 펌웨어는 빈 값. 그날 파일의 열 이름 줄이 예전 것이면 새 열로 한 번 바꿔 씀 (예전 줄은 새 칸이 빈 값)
+- [생존] 출력 줄에 전송 기록 한 줄 추가 (rc-1.1 이상만)
+- 본문이 잘려 온 원본은 '본문 잘림'으로 표시. 보낸 쪽이 이미 끊은 연결에 400을 쓰다 나던 오류 출력(traceback)은 숨김
 """
 import csv
 import json
@@ -107,13 +118,16 @@ NOISE_FLOOR_G = 0.012      # 가만히 둔 센서의 rms(약 0.008~0.009g)보다
 GAP_WARN_MS = 1100         # 연속한 seq의 uptime_ms 차이가 이보다 크면 '간격이상' (정상은 약 1000)
 VERBOSE = False            # True면 저장하는 줄마다 화면에 출력
 DATA_DIR = "data"          # 저장 폴더 (server.py를 실행한 폴더 기준)
-SPLIT_GAP = 30             # 묶음이 이보다 많이 빠지면 다른 사이클로 봄
-STATE_PATH = os.path.join(DATA_DIR, "_cycles.json")
 FIELDS = ["received_at", "device", "fw", "seq", "uptime_ms", "rms", "peak",
           "f_dom", "hi_ratio", "samples", "fifo_full"]
 HB_FIELDS = ["received_at", "device", "fw", "boot_id", "uptime_ms", "state",
              "pending", "dropped", "rssi", "free_heap", "sensor_ok", "reset_reason",
              "base_mg", "cycles", "wr_seq", "ovf_blocks", "fs", "erase_ms_max", "compute_ms_max"]
+# 전송 실패 기록 (펌웨어 rc-1.1부터, tls_new·reuse_drop·post_retry는 rc-1.2부터). 예전 펌웨어는 빈 값
+HB_TX_FIELDS = ["tx_req", "tx_ok", "wifi_fail", "conn_fail", "body_timeout", "body_short", "noresp", "http_err",
+                "last_err", "last_err_ago_s", "last_err_rssi", "last_err_bytes", "tls_err", "min_heap",
+                "tls_new", "reuse_drop", "post_retry"]
+HB_FIELDS += HB_TX_FIELDS
 HB_EXTRA = HB_FIELDS[12:]
 
 # 원본 형식 (펌웨어 lh-5.0과 같아야 함)
@@ -122,6 +136,8 @@ RAW_HEAD = struct.Struct("<4sIIHH")          # 16바이트
 RAW_EVENT = struct.Struct("<BBHII")          # 12바이트
 REC_HEAD = struct.Struct("<HBBIIIHHI")       # 24바이트
 REC_SIZE = REC_HEAD.size + 200 * 6           # 1224바이트
+BOOT_PREFIX = struct.Struct("<I")            # 저장할 때 묶음 앞에 붙이는 boot_id
+STORED_SIZE = BOOT_PREFIX.size + REC_SIZE    # 1228바이트
 REC_MAGIC = 0x484C
 EV_NAMES = {1: "START", 2: "SPIN", 3: "END", 4: "BOOT"}
 
@@ -130,9 +146,11 @@ latest_hb = {}   # 기기별 마지막 생존 신호
 latest_raw = {}  # 기기별 원본 수신 상태
 recent = {}      # 기기별 최근 (seq, uptime_ms) - 재전송으로 같은 값이 또 오면 무시
 last_item = {}   # 기기별 마지막으로 저장한 (seq, uptime_ms) - 공백 검사용
-cycles = None    # 기기 → 최근 사이클 목록 [{boot, stem, folder, first, last, end_seq}] (_cycles.json과 같음)
-cycle_seen = {}  # (folder, stem) → 이미 저장한 seq 집합 (재전송 중복 방지)
-EVENT_FIELDS = ["received_at", "boot_id", "type", "code", "seq", "esp_ms"]
+raw_seen = {}    # (날짜, 기기) → 그날 raw.bin에 저장한 (boot_id, seq) 집합 (재전송 중복 방지)
+raw_last = {}    # 기기 → 마지막으로 저장한 (boot_id, seq) - 빠진 묶음 검사용
+ev_seen = {}     # 기기 → 최근 받은 이벤트 (boot_id, type, code, seq, esp_ms) - 재전송 중복 방지
+cycle_now = {}   # 기기 → 진행 중인 사이클 {"boot_id", "start_seq", "start_at"} (/latest 표시용)
+EVENT_FIELDS = ["received_at", "boot_id", "type", "code", "seq", "esp_ms", "est_pc_time"]
 SYNC_FIELDS = ["received_at", "boot_id", "now_ms", "nrec"]
 lock = threading.Lock()  # 여러 요청이 동시에 상태/CSV를 건드리지 않게
 
@@ -154,8 +172,28 @@ def day_file(when_iso, device, kind):
     return os.path.join(day_dir(when_iso[:10]), f"{safe_name(device)}_{kind}.csv")
 
 
+def upgrade_header(path, fields):
+    """이미 있는 파일의 열 이름 줄이 fields와 다르면 새 열로 다시 씀 (lock 안에서 호출)
+    예전 열은 이름으로 옮기고, 없는 칸은 빈 값. 열이 바뀔 때 한 번만 일어남"""
+    with open(path, newline="", encoding="utf-8") as f:
+        head = next(csv.reader(f), None)
+    if head is None or head == fields:
+        return
+    with open(path, newline="", encoding="utf-8") as f:
+        old = list(csv.DictReader(f))
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(old)
+    os.replace(tmp, path)
+    print(f"[알림] {path} 열 이름을 새 형식으로 바꿈 ({len(head)}열 → {len(fields)}열, {len(old)}줄 옮김)", flush=True)
+
+
 def save_csv(path, fields, rows):
     new_file = not os.path.exists(path)
+    if not new_file:
+        upgrade_header(path, fields)
     with open(path, "a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         if new_file:
@@ -259,100 +297,26 @@ def parse_raw(body):
     return boot, now_ms, events, recs, bad
 
 
-# ---- 사이클 관리 (모두 lock 안에서 호출)
-def load_state():
-    global cycles
-    if cycles is None:
-        cycles = {}
-        if os.path.exists(STATE_PATH):
-            with open(STATE_PATH, encoding="utf-8") as f:
-                cycles = json.load(f)
+# ---- 원본 하루 파일 (모두 lock 안에서 호출)
+def raw_path(day, device):
+    return os.path.join(DATA_DIR, day, f"{safe_name(device)}_raw.bin")
 
 
-def save_state():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = STATE_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cycles, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, STATE_PATH)
-
-
-def cycle_dir(c):
-    """사이클 폴더: data/<날짜>/<시작시각>_<기기>/  (v6 초기에 만든 사이클은 sub가 없어 날짜 폴더에 그대로)"""
-    return os.path.join(DATA_DIR, c["folder"], c["sub"]) if c.get("sub") else os.path.join(DATA_DIR, c["folder"])
-
-
-def cycle_label(c):
-    return f'{c["folder"]}/{c["sub"]}' if c.get("sub") else f'{c["folder"]}/{c["stem"]}'
-
-
-def cycle_path(c, kind, ext="csv"):
-    return os.path.join(cycle_dir(c), f'{c["stem"]}_{kind}.{ext}')
-
-
-def seen_of(c):
-    """사이클에 이미 저장한 seq (서버를 다시 켰으면 .bin에서 읽음)"""
-    key = (c["folder"], c.get("sub", ""), c["stem"])
-    if key not in cycle_seen:
+def seen_of(day, device):
+    """그날 raw.bin에 이미 저장한 (boot_id, seq). 서버를 다시 켰으면 파일에서 읽음"""
+    key = (day, device)
+    if key not in raw_seen:
         seen = set()
-        p = cycle_path(c, "raw", "bin")
+        p = raw_path(day, device)
         if os.path.exists(p):
             with open(p, "rb") as f:
                 while True:
-                    rec = f.read(REC_SIZE)
-                    if len(rec) < REC_SIZE:
+                    r = f.read(STORED_SIZE)
+                    if len(r) < STORED_SIZE:
                         break
-                    seen.add(REC_HEAD.unpack_from(rec, 0)[3])
-        cycle_seen[key] = seen
-    return cycle_seen[key]
-
-
-def cycle_accepts(c, boot_hex, seq):
-    if c["boot"] != boot_hex or seq < c["first"]:
-        return False
-    if c["end_seq"] is not None:
-        return seq <= c["end_seq"]
-    return seq <= c["last"] + SPLIT_GAP + 1
-
-
-def find_cycle(device, boot_hex, seq):
-    for c in reversed(cycles.get(device, [])):
-        if cycle_accepts(c, boot_hex, seq):
-            return c
-    return None
-
-
-def new_cycle(device, boot_hex, seq, start_pc):
-    folder = start_pc.strftime("%Y-%m-%d")
-    day_dir(folder)
-    base = f"{safe_name(device)}_{start_pc:%H%M%S}"
-    sub_base = f"{start_pc:%H%M%S}_{safe_name(device)}"
-    sub, k = sub_base, 2
-    while os.path.exists(os.path.join(DATA_DIR, folder, sub)):
-        sub, k = f"{sub_base}_{k}", k + 1       # 같은 초에 시작한 사이클이 또 있으면 _2, _3 ...
-    os.makedirs(os.path.join(DATA_DIR, folder, sub), exist_ok=True)
-    stem = base
-    c = {"boot": boot_hex, "stem": stem, "folder": folder, "sub": sub, "first": seq, "last": seq - 1, "end_seq": None}
-    lst = cycles.setdefault(device, [])
-    lst.append(c)
-    del lst[:-5]                                 # 최근 5개만 기억 (늦게 온 재전송 대비)
-    cycle_seen[(folder, sub, stem)] = set()
-    return c
-
-
-def apply_end_events(device, boot_hex, events):
-    """종료 이벤트가 가리키는 사이클에 끝 seq를 기록. 적용된 이벤트 수"""
-    # 종료 이벤트는 마지막 묶음보다 먼저 도착할 수 있음 → 아직 안 끝난 같은 boot의 가장 최근 사이클에 적용
-    n = 0
-    for typ, code, seq, _ in events:
-        if typ != 3:
-            continue
-        for c in reversed(cycles.get(device, [])):
-            if c["boot"] == boot_hex and c["first"] <= seq and c["end_seq"] is None:
-                c["end_seq"] = seq
-                n += 1
-                break
-    return n
+                    seen.add((BOOT_PREFIX.unpack_from(r, 0)[0], REC_HEAD.unpack_from(r, BOOT_PREFIX.size)[3]))
+        raw_seen[key] = seen
+    return raw_seen[key]
 
 
 def check_gaps(device, rows):
@@ -420,6 +384,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("body too large")
         return self.rfile.read(length)
 
+    def _send_error_quiet(self, code, msg):
+        # 보낸 쪽이 이미 연결을 끊었으면 응답을 못 씀 → 오류 출력 없이 넘어감
+        try:
+            self.send_error(code, msg)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            self.close_connection = True
+
     def _client_ip(self):
         # 터널을 거치면 client_address는 127.0.0.1이라 터널이 붙여준 헤더를 씀
         fwd = self.headers.get("X-Forwarded-For")
@@ -453,62 +424,85 @@ class Handler(BaseHTTPRequestHandler):
             received_at = datetime.now().isoformat(timespec="milliseconds")
             boot, now_ms, events, recs, bad = parse_raw(body)
         except (ValueError, struct.error) as e:
-            print(f"[거부] 잘못된 원본: {e} ({device or '?'}, {self._client_ip()})", flush=True)
-            self.send_error(400, f"bad raw: {e}")
+            m = re.match(r"length (\d+) != (\d+)", str(e))
+            sent = int(self.headers.get("Content-Length", 0) or 0)
+            if m and int(m.group(1)) < int(m.group(2)) and int(m.group(1)) < sent:
+                # Content-Length보다 덜 왔음 = 보낸 쪽(ESP)이 본문을 다 못 보내고 끊음 (펌웨어 body_timeout/body_short)
+                print(f"[거부] 원본 본문 잘림: {m.group(1)} / {m.group(2)}바이트만 옴 - 기기가 보내다 끊음 "
+                      f"({device or '?'}, {self._client_ip()})", flush=True)
+            else:
+                print(f"[거부] 잘못된 원본: {e} ({device or '?'}, {self._client_ip()})", flush=True)
+            self._send_error_quiet(400, f"bad raw: {e}")
             return
 
         boot_hex = f"{boot:08X}"
         rx = datetime.fromisoformat(received_at)
         off = rx - timedelta(milliseconds=now_ms)        # ESP 시각 → PC 시각 (이 전송 기준, 수 초 오차)
-        new, touched, gap = [], [], 0
+        day = received_at[:10]
+        yday = (rx - timedelta(days=1)).strftime("%Y-%m-%d")
+        prefix = BOOT_PREFIX.pack(boot)
+        new, gap, reboot = [], 0, False
         with lock:
-            load_state()
-            apply_end_events(device, boot_hex, events)   # 종료 seq를 먼저 반영해야 다음 사이클 묶음이 섞이지 않음
+            seen, seen_y = seen_of(day, device), seen_of(yday, device)
+            for k in [k for k in raw_seen if k[1] == device and k[0] not in (day, yday)]:
+                del raw_seen[k]                          # 오늘·어제 것만 메모리에 둠
+            chunks = []
             for seq, rec, flags, ovf in sorted(recs, key=lambda r: r[0]):
-                c = find_cycle(device, boot_hex, seq)
-                if c is None:
-                    t0 = REC_HEAD.unpack_from(rec, 0)[4]
-                    c = new_cycle(device, boot_hex, seq, off + timedelta(milliseconds=t0))
-                seen = seen_of(c)
-                if seq in seen:
+                key = (boot, seq)
+                if key in seen or key in seen_y:
                     continue
-                if c["last"] >= c["first"] and seq > c["last"] + 1:
-                    gap += seq - c["last"] - 1
-                with open(cycle_path(c, "raw", "bin"), "ab") as f:
-                    f.write(rec)
-                seen.add(seq)
-                c["last"] = max(c["last"], seq)
-                new.append((seq, rec, flags, ovf, c))
-                if c not in touched:
-                    touched.append(c)
-            apply_end_events(device, boot_hex, events)   # 이번 전송에서 처음 생긴 사이클의 종료
-            # 시각 기록: 이번에 묶음을 받은 사이클마다 (없으면 그날 기기 파일)
-            sync = {"received_at": received_at, "boot_id": boot_hex, "now_ms": now_ms, "nrec": len(recs)}
-            targets = touched or [c for c in [find_cycle(device, boot_hex, e[2]) for e in events] if c][:1]
-            for c in targets:
-                save_csv(cycle_path(c, "timesync"), SYNC_FIELDS, [sync])
-            if not targets:
-                save_csv(day_file(received_at, device, "timesync"), SYNC_FIELDS, [sync])
+                seen.add(key)
+                chunks.append(prefix + rec)
+                new.append((seq, flags, ovf))
+                prev = raw_last.get(device)
+                if prev is None or prev[0] != boot:
+                    reboot = prev is not None
+                    raw_last[device] = key
+                elif seq > prev[1]:
+                    gap += seq - prev[1] - 1
+                    raw_last[device] = key
+            if chunks:
+                day_dir(day)
+                with open(raw_path(day, device), "ab") as f:
+                    f.write(b"".join(chunks))
+
+            save_csv(day_file(received_at, device, "timesync"), SYNC_FIELDS,
+                     [{"received_at": received_at, "boot_id": boot_hex, "now_ms": now_ms, "nrec": len(recs)}])
+
+            evs = ev_seen.setdefault(device, deque(maxlen=200))
+            cyc_rows, other_rows, new_ev = [], [], []
             for typ, code, seq, ms in events:
+                k = (boot, typ, code, seq, ms)
+                if k in evs:
+                    continue
+                evs.append(k)
+                new_ev.append((typ, code, seq, ms))
+                est = (off + timedelta(milliseconds=ms)).isoformat(timespec="milliseconds")
                 row = {"received_at": received_at, "boot_id": boot_hex, "type": EV_NAMES.get(typ, str(typ)),
-                       "code": code, "seq": seq, "esp_ms": ms}
-                c = find_cycle(device, boot_hex, seq) if typ in (1, 2, 3) else None
-                if c:
-                    save_csv(cycle_path(c, "eventlog"), EVENT_FIELDS, [row])
-                else:
-                    save_csv(day_file(received_at, device, "eventlog"), EVENT_FIELDS, [row])
-            save_state()
-            last_c = touched[-1] if touched else None
+                       "code": code, "seq": seq, "esp_ms": ms, "est_pc_time": est}
+                (cyc_rows if typ in (1, 2, 3) else other_rows).append(row)
+                if typ == 1:
+                    cycle_now[device] = {"boot_id": boot_hex, "start_seq": seq, "start_at": est}
+                elif typ == 3 or typ == 4:
+                    cycle_now.pop(device, None)
+            if cyc_rows:
+                save_csv(day_file(received_at, device, "cycles"), EVENT_FIELDS, cyc_rows)
+            if other_rows:
+                save_csv(day_file(received_at, device, "eventlog"), EVENT_FIELDS, other_rows)
+
+            last = raw_last.get(device)
             latest_raw[device] = {"received_at": received_at, "fw": fw, "boot_id": boot_hex,
-                                  "cycle": cycle_label(last_c) if last_c else None,
-                                  "cycle_seq": f'#{last_c["first"]}~#{last_c["last"]}' if last_c else None}
+                                  "file": raw_path(day, device),
+                                  "last_seq": last[1] if last and last[0] == boot else None,
+                                  "cycle": cycle_now.get(device)}
 
         t = received_at[11:19]
         dup = len(recs) - len(new)
-        ovf = sum(1 for r in new if r[3])
+        ovf = sum(1 for r in new if r[2])
         msg = f"{t}  {device}({fw or 'fw?'})  원본 "
-        msg += (f"#{new[0][0]}~#{new[-1][0]} {len(new)}묶음 저장 → "
-                + ", ".join(cycle_label(c) for c in touched) if new else f"{len(recs)}묶음")
+        msg += f"#{new[0][0]}~#{new[-1][0]} {len(new)}묶음 저장" if new else f"{len(recs)}묶음"
+        if reboot:
+            msg += "  새 부팅"
         if dup:
             msg += f"  중복 {dup}개 무시"
         if gap:
@@ -517,8 +511,10 @@ class Handler(BaseHTTPRequestHandler):
             msg += f"  CRC 틀림 {bad}개 버림"
         if ovf:
             msg += f"  버퍼넘침 {ovf}"
-        for typ, code, seq, _ in events:
+        for typ, code, seq, _ in new_ev:
             msg += f"  [{EV_NAMES.get(typ, typ)}{'' if typ in (2, 4) else f' {code}'} #{seq}]"
+        if device in cycle_now:
+            msg += f"  (사이클 진행 중, #{cycle_now[device]['start_seq']}부터)"
         print(msg, flush=True)
         self._reply(200, b"OK", "text/plain")
 
@@ -613,6 +609,17 @@ class Handler(BaseHTTPRequestHandler):
               f'heap={hb["free_heap"]}  센서={"정상" if hb["sensor_ok"] else "오류"}  '
               f'재부팅원인={hb["reset_reason"]}  가동={hb["uptime_ms"]/3600000:.1f}h{rms_txt}',
               flush=True)
+        if "tx_req" in data:                         # rc-1.1 이상: 전송 기록 (부팅 후 누적)
+            g = lambda k: data.get(k, "-")
+            tx = (f'          전송 요청={g("tx_req")} 성공={g("tx_ok")}')
+            if "tls_new" in data:
+                tx += f'  새연결={g("tls_new")} 끊긴연결={g("reuse_drop")} 재시도={g("post_retry")}'
+            tx += (f'  실패[WiFi {g("wifi_fail")} 연결 {g("conn_fail")} 시간초과 {g("body_timeout")} '
+                   f'잘림 {g("body_short")} 무응답 {g("noresp")} http {g("http_err")}]  최소heap={g("min_heap")}')
+            if data.get("last_err"):
+                tx += (f'  마지막 실패={g("last_err")}({g("last_err_ago_s")}초 전, RSSI {g("last_err_rssi")}, '
+                       f'{g("last_err_bytes")}바이트 보냄, TLS {g("tls_err")})')
+            print(tx, flush=True)
         self._reply(200)
 
     def do_GET(self):
