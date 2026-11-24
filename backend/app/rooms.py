@@ -1,20 +1,18 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Security
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
-from sqlalchemy import RowMapping, text
+from sqlalchemy import DateTime, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.database import get_engine
-from app.tokens import hash_token
+from app.auth import current_user
 
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
-bearer = HTTPBearer(auto_error=False)
 
 MachineStatus = Literal["available", "running", "finished", "offline"]
 WashPhase = Literal["wash", "rinse", "spin"]
@@ -64,19 +62,14 @@ class RoomStatus(BaseModel):
     machines: list[Machine]
 
 
-ACTIVE_TOKEN = text("""
-    SELECT user_id
-    FROM `user`
-    WHERE token_hash = :token_hash AND token_expires_at > UTC_TIMESTAMP()
-""")
-
 ROOM = text("SELECT report_url FROM laundry_room WHERE room_id = :room_id")
 
 MACHINES = text("""
     SELECT d.machine_number, d.layout_row, d.layout_column, d.status,
            d.last_received_at, c.cycle_id, c.current_stage,
-           c.started_at, c.estimated_end_at
+           c.started_at, c.estimated_end_at, COALESCE(r.sensor_ok, 1) AS sensor_ok
     FROM device AS d
+    LEFT JOIN device_runtime AS r ON r.device_id = d.device_id
     LEFT JOIN wash_cycle AS c ON c.cycle_id = (
         SELECT active.cycle_id
         FROM wash_cycle AS active
@@ -86,15 +79,7 @@ MACHINES = text("""
     )
     WHERE d.room_id = :room_id
     ORDER BY d.machine_number
-""")
-
-
-def unauthorized() -> HTTPException:
-    return HTTPException(
-        status_code=401,
-        detail="A valid Bearer token is required.",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+""").columns(last_received_at=DateTime, started_at=DateTime, estimated_end_at=DateTime)
 
 
 def as_utc(value: datetime | None) -> datetime | None:
@@ -108,6 +93,11 @@ def read_machine(row: RowMapping, now: datetime) -> Machine:
     estimated_end_at = as_utc(row["estimated_end_at"])
     remaining_seconds = None
     total_seconds = None
+    machine_status = MACHINE_STATUSES.get(row["status"], "offline")
+    if (last_seen is None or not row["sensor_ok"]
+            or now - last_seen > timedelta(seconds=get_settings().device_offline_seconds)):
+        machine_status = "offline"
+        started_at = estimated_end_at = None
     if estimated_end_at is not None:
         # The UI counts down from lastSeen when a sensor timestamp exists.
         remaining_seconds = max(0, int((estimated_end_at - (last_seen or now)).total_seconds()))
@@ -117,8 +107,8 @@ def read_machine(row: RowMapping, now: datetime) -> Machine:
     return Machine(
         id=f"washer-{number:02d}",
         name=f"세탁기 {number:02d}",
-        status=MACHINE_STATUSES.get(row["status"], "offline"),
-        phase=WASH_PHASES.get(row["current_stage"]),
+        status=machine_status,
+        phase=WASH_PHASES.get(row["current_stage"]) if machine_status == "running" else None,
         layout_row=row["layout_row"],
         layout_column=row["layout_column"],
         last_seen=last_seen,
@@ -140,19 +130,13 @@ def read_machine(row: RowMapping, now: datetime) -> Machine:
     },
 )
 def narae_male_status(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+    user_id: Annotated[int, Depends(current_user)],
 ) -> RoomStatus:
-    if credentials is None:
-        raise unauthorized()
-
-    token_hash = hash_token(credentials.credentials)
     room_id = get_settings().narae_male_room_id
 
     try:
         engine = get_engine()
         with engine.connect() as connection:
-            if connection.execute(ACTIVE_TOKEN, {"token_hash": token_hash}).scalar_one_or_none() is None:
-                raise unauthorized()
             if room_id is None:
                 raise HTTPException(503, "Set NARAE_MALE_ROOM_ID in backend/.env.")
 

@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import get_settings
 from app.database import create_mysql_engine
 from app.tokens import issue_token
+from app.schema import initialize
 
 
 DATABASE = "laundryhub_dev"
@@ -121,6 +122,11 @@ def prepare(*, with_token: bool = True) -> dict[str, int | str]:
         # Closing the MySQL session releases the setup lock.
         engine.dispose()
 
+    runtime_engine = create_mysql_engine(DATABASE)
+    try:
+        initialize(runtime_engine)
+    finally:
+        runtime_engine.dispose()
     return result
 
 

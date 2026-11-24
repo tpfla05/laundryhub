@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     campus_latitude: float | None = Field(default=None, ge=-90, le=90)
     campus_longitude: float | None = Field(default=None, ge=-180, le=180)
     campus_radius_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    iot_token: SecretStr = SecretStr("")
+    device_offline_seconds: int = Field(default=180, ge=30)
+    model_path: Path = Path(__file__).resolve().parents[1] / "models" / "phases.joblib"
+    vapid_public_key: str = ""
+    vapid_private_key: SecretStr = SecretStr("")
+    vapid_subject: str = ""
+    notification_poll_seconds: int = Field(default=5, ge=1)
+    notification_max_attempts: int = Field(default=5, ge=1, le=20)
 
 
 @lru_cache
