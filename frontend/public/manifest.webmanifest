@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "LaundryHub · Smart Campus Laundry",
+  "short_name": "LaundryHub",
+  "description": "한경국립대학교 나래관 스마트 세탁실 서비스",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F5F7FE",
+  "theme_color": "#3968F6",
+  "lang": "ko",
+  "icons": [
+    {"src":"/assets/laundryhub-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}
+  ]
+}
