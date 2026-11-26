@@ -1,3 +1,5 @@
 *
 !.gitignore
+!spectral_features.py
+!6_train_phases_random_forest_xyz.py
 !7_train_phases_xgboost_xyz.py
