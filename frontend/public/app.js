@@ -188,7 +188,7 @@ function dashboardScreen(){const ms=machines(),s=stats(),mins=ms.filter(m=>m.sta
     <div class="machine-hint">${icon('info',16)} 세탁기를 선택하면 예상 잔여시간과 종료 알림 설정을 볼 수 있어요.</div>
    </section>
    <section class="tip-banner"><span class="tip-badge">${icon('sparkle',24)}</span><div><strong>기다리는 시간을 더 알차게.</strong><p>세탁 종료 알림을 설정하고, 여유롭게 시간을 보내세요.</p></div><button data-action="alerts" aria-label="알림 화면">${icon('arrow',20)}</button></section>
-   ${state.mode==='demo'?`<section class="demo-tools"><button class="demo-tools-header" data-action="toggle-demo"><span>${icon('settings',17)} 발표용 데모 제어판</span>${icon('chevron',18)}</button>${state.demoPanel?`<div class="demo-tools-body"><p>실제 센서 대신 장비 상태를 변경하여 UI와 알림을 시험해 볼 수 있습니다.</p><div class="demo-tool-grid"><button data-action="demo-run">세탁기 01 시작</button><button data-action="demo-finish">세탁기 02 종료</button><button data-action="demo-offline">세탁기 03 연결 끊김</button><button data-action="reset-demo">초기화</button></div></div>`:''}</section>`:''}
+   ${state.mode==='demo'?`<section class="demo-tools"><button class="demo-tools-header" data-action="toggle-demo"><span>${icon('settings',17)} 발표용 데모 제어판</span>${icon('chevron',18)}</button>${state.demoPanel?`<div class="demo-tools-body"><p>실제 센서 대신 장비 상태를 변경하여 UI와 알림을 시험해 볼 수 있습니다.</p><div class="demo-tool-grid"><button data-action="demo-run">세탁기 01 시작</button><button data-action="demo-finish">세탁기 02 종료</button><button data-action="test-register-push">Push 등록 테스트</button><button data-action="demo-offline">세탁기 03 연결 끊김</button><button data-action="reset-demo">초기화</button></div></div>`:''}</section>`:''}
    </main>`;}
 function formatClock(iso){if(!iso)return '미확인';const d=new Date(iso);return Number.isNaN(d.getTime())?'미확인':new Intl.DateTimeFormat('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false}).format(d);}
 function alertsScreen(){const subscribed=machines().filter(m=>state.subscribed.has(m.id));return `<main class="container secondary-main">${crumb(['알림'])}<div class="secondary-heading"><span class="eyebrow small">STAY IN THE LOOP</span><h1>놓치지 않는<br/><em>세탁 종료 알림.</em></h1><p>세탁기가 끝나면 알림으로 알려드릴게요.</p></div>
@@ -349,6 +349,17 @@ async function onAction(a,id){switch(a){
  case 'open-machine':state.modal=id;render();break;
  case 'close-modal':closeModal();break;
  case 'permission':if(await askPermission()){toast('알림을 받을 수 있습니다.','check');render();}break;
+
+case 'test-register-push':
+  try {
+    if (!await askPermission()) break;
+    await registerPush();
+    toast('Push subscription registered!', 'check');
+  } catch (err) {
+    toast('Push registration failed: ' + err.message, 'alert');
+  }
+  break;
+
  case 'notify':await requestAlert(machines().find(x=>x.id===id));break;
  case 'cancel-notify':await cancelAlert(id);break;
  case 'toggle-demo':state.demoPanel=!state.demoPanel;render();break;
