@@ -1,6 +1,8 @@
 -- LaundryHub development schema for MySQL 8.0.
 -- Existing tables and data are preserved; this script does not migrate them.
 -- Source: team 6 interim report, database requirements (pages 37-40).
+-- After running this base schema, run `python -m app.schema` from backend/
+-- to add the sensor runtime/deduplication and durable push delivery tables.
 
 CREATE DATABASE IF NOT EXISTS laundryhub
     DEFAULT CHARACTER SET utf8mb4;
