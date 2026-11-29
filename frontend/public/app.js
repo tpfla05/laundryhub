@@ -121,7 +121,10 @@ function roomSummary(){if(state.mode==='live'&&(!state.live.length||state.fetchE
  return `<span class="room-summary-pill">${icon('check',14)} 빈 세탁기 ${s.available}대</span><span class="room-summary-pill">${icon('clock',14)} ${wait}</span>${state.mode==='demo'?'<small class="summary-demo">시연용 예시</small>':''}`;
 }
 function officialReportUrl(value){try{const url=new URL(value);return url.protocol==='https:'&&(url.hostname==='hknu.ac.kr'||url.hostname.endsWith('.hknu.ac.kr'))?url.href:null;}catch{return null;}}
-function selectedReportUrl(){return officialReportUrl(state.reportUrl);}
+function selectedReportUrl(){
+  return officialReportUrl(state.reportUrl) ||
+    'https://dormitory.hknu.ac.kr/bbs/board.php?bo_table=require&h_flag=4';
+}
 function currentRepairMachine(){return machines().find(m=>m.id===state.repairMachine)||machines()[0]||null;}
 function heroMark(){return `<span class="brand-icon">${icon('waves',26)}</span>`;}
 function header(){return `<header class="app-header container"><button class="logo-button" data-action="home" aria-label="LaundryHub 홈">${heroMark()}<span class="brand-type"><strong>Laundry<span>Hub</span></strong><small>SMART CAMPUS LAUNDRY</small></span></button><div class="header-actions"><button class="icon-button" data-action="menu" aria-label="사이드 메뉴">${icon('menu',20)}</button><span class="online-pill"><i class="online-dot ${state.offline?'dot-red':''}"></i>${state.offline?'오프라인':'CAMPUS LIFE'}</span><button class="icon-button header-alert" data-action="alerts" aria-label="알림 보기">${icon('bell',21)}${state.subscribed.size?'<span class="tiny-badge"></span>':''}</button><button class="icon-button" data-action="settings" aria-label="설정">${icon('settings',20)}</button></div></header>`;}
@@ -210,7 +213,141 @@ function settingsScreen(){return `<main class="container secondary-main">${crumb
   <div class="settings-note">${icon('info',18)} 백엔드 연결: <code>GET /api/rooms/narae-male</code>과 인증/푸시 API는 팀 백엔드와 계약 후 연동합니다. 자세한 방법은 README_FRONTEND.md 참고.</div>
   <button class="text-back" data-action="dashboard">${icon('back',18)} 세탁실로 돌아가기</button></main>`;}
 function favoritesScreen(){const favorite=state.favorites.includes('narae-male');return `<main class="container secondary-main">${crumb(['즐겨찾기'])}<div class="secondary-heading"><span class="eyebrow small">MY LAUNDRY SPACES</span><h1>자주 찾는 세탁실,<br/><em>더 빠르게.</em></h1><p>즐겨찾기에서 원터치로 세탁실 현황을 확인하세요.</p></div><section class="surface favorites-surface"><div class="section-heading"><h2>내 즐겨찾기</h2><span class="subtle-count">${favorite?1:0}개</span></div>${favorite?`<div class="favorite-row"><div class="favorite-visual">${icon('star',25)}</div><div class="favorite-details"><strong>나래관 (안성) · 남자 세탁실</strong><small>${state.mode==='demo'?'데모 모드 · 예시 정보':'실시간 모드 · 센서 연동 필요'}</small><div class="favorite-summary">${roomSummary()}</div></div><button class="favorite-open" data-action="male">열기 ${icon('arrow',15)}</button><button class="favorite-remove" data-action="toggle-favorite" aria-label="즐겨찾기 해제">${icon('close',16)}</button></div>`:`<div class="empty-favorites">${icon('star',40)}<h3>등록된 세탁실이 없어요.</h3><p>세탁실 현황 화면에서 별표를 눌러 즐겨찾기에 추가해 보세요.</p><button class="primary-button small" data-action="dashboard">세탁실로 이동 ${icon('arrow',17)}</button></div>`}</section><div class="info-strip">${icon('info',18)} <span>현재 나래관 남자 세탁실만 선택 가능하며, 즐겨찾기는 이 브라우저에 저장됩니다.</span></div></main>`;}
-function repairScreen(){const m=currentRepairMachine(),url=selectedReportUrl();return `<main class="container secondary-main">${crumb(['고장 제보'])}<div class="secondary-heading"><span class="eyebrow small">REPORT A PROBLEM</span><h1>세탁기 고장,<br/><em>간편하게 안내받기.</em></h1><p>고장 신청 시 아래 세탁기 정보를 함께 전달해 주세요.</p></div><section class="surface repair-panel"><div class="repair-top-icon">${icon('wrench',29)}</div><h2>고장 제보 안내</h2><div class="repair-info"><div><span>기숙사</span><strong>나래관 (안성)</strong></div><div><span>세탁실</span><strong>남자 세탁실</strong></div><div><label for="repair-device-select">세탁기 번호</label><select id="repair-device-select" aria-label="신고할 세탁기 선택">${machines().length?machines().map(x=>`<option value="${esc(x.id)}" ${m?.id===x.id?'selected':''}>${esc(x.name)}</option>`).join(''):'<option value="">기기 데이터 없음</option>'}</select></div></div><div class="repair-actions"><button class="secondary-button" data-action="copy-repair">${icon('copy',17)} 정보 복사</button><button class="primary-button" data-action="open-report" ${!url?'disabled':''}>${icon('external',17)} 고장 신청 페이지 열기</button></div>${url?`<p class="repair-note">학교 공식 도메인(hknu.ac.kr)의 등록된 신청 페이지로 이동합니다.</p>`:`<div class="repair-warning">${icon('alert',20)} 생활관 고장 신청 URL이 등록되지 않았습니다. 설정에서 공식 신청 링크를 등록하거나 백엔드가 reportUrl을 제공해야 합니다. 현재는 실제 신고가 접수되지 않습니다.</div>`}</section><div class="info-strip">${icon('info',18)} <span>이 화면은 신고 정보를 안내하는 기능입니다. 실제 고장 접수는 학교의 공식 홈페이지에서 진행해야 합니다.</span></div><button class="text-back" data-action="dashboard">${icon('back',18)} 세탁실로 돌아가기</button></main>`;}
+
+function repairScreen() {
+  const m = currentRepairMachine();
+  const url = selectedReportUrl();
+  const en = state.language === 'en';
+
+  return `<main class="container secondary-main">
+    ${crumb(['고장 제보'])}
+
+    <div class="secondary-heading">
+      <span class="eyebrow small">REPORT A PROBLEM</span>
+      <h1>세탁기 고장,<br/><em>간편하게 안내받기.</em></h1>
+      <p>고장 신청 시 아래 세탁기 정보를 함께 전달해 주세요.</p>
+    </div>
+
+    <section class="surface repair-panel">
+      <div class="repair-top-icon">
+        ${icon('wrench',29)}
+      </div>
+
+      <h2>고장 제보 안내</h2>
+
+      <div class="repair-info">
+        <div>
+          <span>기숙사</span>
+          <strong>나래관 (안성)</strong>
+        </div>
+
+        <div>
+          <span>세탁실</span>
+          <strong>남자 세탁실</strong>
+        </div>
+
+        <div>
+          <label for="repair-device-select">세탁기 번호</label>
+          <select id="repair-device-select" aria-label="신고할 세탁기 선택">
+            ${machines().length
+              ? machines().map(x =>
+                `<option value="${esc(x.id)}" ${m?.id===x.id?'selected':''}>
+                  ${esc(x.name)}
+                </option>`
+              ).join('')
+              : '<option value="">기기 데이터 없음</option>'
+            }
+          </select>
+        </div>
+      </div>
+
+      <div class="repair-actions">
+        <button class="secondary-button" data-action="copy-repair">
+          ${icon('copy',17)} 정보 복사
+        </button>
+
+        <button class="primary-button" data-action="open-report" ${!url?'disabled':''}>
+          ${icon('external',17)} 고장 신청 페이지 열기
+        </button>
+      </div>
+
+      ${url
+        ? `<p class="repair-note">
+            학교 공식 도메인(hknu.ac.kr)의 등록된 신청 페이지로 이동합니다.
+          </p>`
+        : `<div class="repair-warning">
+            ${icon('alert',20)} 생활관 고장 신청 URL이 등록되지 않았습니다.
+          </div>`
+      }
+
+      <div class="repair-contact">
+
+        <h2>${en ? 'Contact by phone' : '전화 문의'}</h2>
+
+        <p class="repair-note">
+          ${en
+            ? 'Tap a phone number or the call button to open your dialer.'
+            : '전화번호 또는 전화하기 버튼을 누르면 전화 연결 화면이 열립니다.'
+          }
+        </p>
+
+        <div class="repair-contact-card">
+          <div class="repair-contact-info">
+            <strong>
+              ${en ? 'Narae Hall Management Office' : '나래관 운영사 사무실'}
+            </strong>
+
+            <a class="repair-phone" href="tel:07077246654">
+              070-7724-6654
+            </a>
+
+            <small>
+              ${en ? 'Facility and washer inquiries' : '시설 및 세탁기 고장 문의'}
+            </small>
+          </div>
+
+          <a class="primary-button repair-call" href="tel:07077246654">
+            ☎ ${en ? 'Call' : '전화하기'}
+          </a>
+        </div>
+
+        <div class="repair-contact-card">
+          <div class="repair-contact-info">
+            <strong>
+              ${en ? 'Student Dormitory Office' : '학생생활관 행정실'}
+            </strong>
+
+            <a class="repair-phone" href="tel:0316784803">
+              031-678-4803
+            </a>
+
+            <small>
+              ${en ? 'General dormitory inquiries' : '기숙사 이용 관련 문의'}
+            </small>
+          </div>
+
+          <a class="primary-button repair-call" href="tel:0316784803">
+            ☎ ${en ? 'Call' : '전화하기'}
+          </a>
+        </div>
+
+      </div>
+    </section>
+
+    <div class="info-strip">
+      ${icon('info',18)}
+      <span>
+        이 화면은 신고 정보를 안내하는 기능입니다.
+        실제 고장 접수는 학교의 공식 홈페이지에서 진행해야 합니다.
+      </span>
+    </div>
+
+    <button class="text-back" data-action="dashboard">
+      ${icon('back',18)} 세탁실로 돌아가기
+    </button>
+
+  </main>`;
+}
 function authScreen(){return `<main class="container secondary-main">${crumb(['위치 인증'])}<div class="auth-panel surface"><div class="auth-visual">${icon('mapPin',43)}</div><span class="eyebrow small">SECURE CAMPUS ACCESS</span><h1>학교 안에서<br/><em>위치를 인증해 주세요.</em></h1><p>실시간 서비스는 한경국립대학교 이용자를 위한 기능입니다. 브라우저 위치 정보를 서버로 전송해 학교 내 이용자인지 확인합니다.</p><div class="auth-points"><span>${icon('shield',18)} 회원가입 없음</span><span>${icon('clock',18)} 서버 발급 토큰 최대 12시간</span><span>${icon('lock',18)} 위치 정보 저장하지 않음 (프론트엔드)</span></div>${state.authError?`<div class="auth-error" role="alert">${icon('alert',18)} ${esc(state.authError)}</div>`:''}<div class="auth-actions"><button class="primary-button" data-action="verify-location" ${state.authBusy?'disabled':''}>${icon('mapPin',19)} ${state.authBusy?'인증 요청 중...':'위치 인증 시작'}</button><button class="secondary-button" data-action="mode-demo">데모 모드에서 계속하기</button></div><div class="repair-warning">${icon('info',18)} 학교 범위 판정 및 12시간 인증 토큰 발급은 백엔드에서 수행합니다. 백엔드 미연결 시 실제 인증이 완료되지 않습니다. HTTPS 또는 localhost 환경이 필요합니다.</div></div></main>`;}
 function drawerHtml(){return state.menuOpen?`<div class="drawer-backdrop" data-action="close-menu"><aside class="nav-drawer" role="dialog" aria-label="사이드 내비게이션"><div class="drawer-head"><strong>MENU · LaundryHub</strong><button class="icon-button" data-action="close-menu" aria-label="메뉴 닫기">${icon('close',19)}</button></div><button data-action="school">${icon('school',19)} 학교 선택</button><button data-action="dorms">${icon('building',19)} 기숙사</button><button data-action="favorites">${icon('star',19)} 즐겨찾기</button><button data-action="dashboard">${icon('waves',19)} 세탁실 현황</button><button data-action="repair">${icon('wrench',19)} 고장 제보</button><button data-action="alerts">${icon('bell',19)} 종료 알림</button><button data-action="settings">${icon('settings',19)} 설정</button><div class="drawer-footer">${state.mode==='demo'?'DEMO · 시연용 화면':'LIVE · 센서 API 연동 모드'}</div></aside></div>`:'';}
 function navbar(){return `<nav class="bottom-nav" aria-label="하단 메뉴"><button class="${state.screen==='dashboard'?'nav-selected':''}" data-action="dashboard">${icon('home',22)}<span>홈</span></button><button class="${state.screen==='dorms'||state.screen==='rooms'?'nav-selected':''}" data-action="dorms">${icon('building',22)}<span>기숙사</span></button><button class="${state.screen==='favorites'?'nav-selected':''}" data-action="favorites">${icon('star',22)}<span>즐겨찾기</span></button><button class="${state.screen==='alerts'?'nav-selected':''}" data-action="alerts">${icon('bell',22)}<span>알림</span></button><button class="${state.screen==='settings'?'nav-selected':''}" data-action="settings">${icon('settings',22)}<span>설정</span></button></nav>`;}

@@ -1,4 +1,4 @@
-const CACHE = 'laundryhub-shell-v4';
+const CACHE = 'laundryhub-shell-v5';
 const SHELL = ['/', '/index.html', '/styles.css', '/v3.css', '/app.js', '/i18n.js', '/assets/washer-idle.webp', '/assets/washer-spinning.gif', '/manifest.webmanifest', '/assets/laundryhub-icon.svg', '/assets/hknu-symbol.svg'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
