@@ -16,12 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import auth, iot, location_auth, main, notifications, rooms
 from app.config import Settings
+from app.generate_keys import generate_keys
 from app.schema import device, dormitory, initialize, room, school, user
 from app.tokens import hash_token
 
 
 @pytest.fixture
-def service(monkeypatch, tmp_path):
+def service(monkeypatch, tmp_path, vapid_keys):
     admin = None
     database_name = None
     if os.environ.get("LAUNDRYHUB_TEST_MYSQL") == "1":
@@ -37,10 +38,11 @@ def service(monkeypatch, tmp_path):
     else:
         engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     initialize(engine)
+    public_key, private_key = vapid_keys
     settings = Settings(_env_file=None, iot_token="test-sensor-secret", narae_male_room_id=1,
         campus_latitude=37.011667, campus_longitude=127.264072, campus_radius_m=300,
-        model_path=tmp_path / "missing.joblib", vapid_public_key="test-public",
-        vapid_private_key="test-private", vapid_subject="mailto:test@example.org")
+        model_path=tmp_path / "missing.joblib", vapid_public_key=public_key,
+        vapid_private_key=private_key, vapid_subject="mailto:test@example.org")
     import app.inference as inference
     import app.worker as worker
     for module in (auth, iot, location_auth, main, notifications, rooms, inference, worker):
@@ -69,6 +71,11 @@ def service(monkeypatch, tmp_path):
             connection.execute(text(f"DROP DATABASE `{database_name}`"))
         admin.dispose()
     inference.get_bundle.cache_clear()
+
+
+@pytest.fixture(scope="session")
+def vapid_keys():
+    return generate_keys()
 
 
 @pytest.fixture

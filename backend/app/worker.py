@@ -5,7 +5,7 @@ import logging
 import threading
 from datetime import timedelta
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import and_, insert, or_, select, update
 
 from app.config import get_settings
 from app.database import get_engine
@@ -33,7 +33,9 @@ def enqueue(engine):
                 if not connection.execute(select(delivery.c.delivery_id).where(
                         delivery.c.request_id == item["request_id"], delivery.c.subscription_id == sub_id)).first():
                     connection.execute(insert(delivery).values(request_id=item["request_id"],
-                        subscription_id=sub_id, status="pending", attempts=0, next_attempt_at=utc_now()))
+                        subscription_id=sub_id, status="pending", attempts=0,
+                        # MySQL DATETIME(0) can round fractional seconds into the future.
+                        next_attempt_at=utc_now().replace(microsecond=0)))
 
 
 def send_push(sub, payload):
@@ -49,9 +51,13 @@ def send_push(sub, payload):
 
 def deliver_one(engine, sender=send_push):
     now = utc_now()
+    max_attempts = get_settings().notification_max_attempts
     with engine.begin() as connection:
-        item = connection.execute(select(delivery).where(delivery.c.status.in_(["pending", "sending"]),
-            delivery.c.next_attempt_at <= now).order_by(delivery.c.delivery_id).limit(1)
+        item = connection.execute(select(delivery).select_from(delivery.join(request).join(cycle)).where(
+            delivery.c.status.in_(["pending", "sending"]), delivery.c.next_attempt_at <= now,
+            or_(request.c.notification_status != "pending",
+                and_(cycle.c.ended_at.is_not(None), cycle.c.current_stage == "end")))
+            .order_by(delivery.c.delivery_id).limit(1)
             .with_for_update(skip_locked=True)).mappings().one_or_none()
         if item is None:
             return False
@@ -61,6 +67,10 @@ def deliver_one(engine, sender=send_push):
             .where(cycle.c.cycle_id == parent["cycle_id"])).scalar_one()
         if parent["notification_status"] != "pending" or sub["user_id"] != parent["user_id"]:
             connection.execute(update(delivery).where(delivery.c.delivery_id == item["delivery_id"]).values(status="cancelled"))
+            return True
+        if item["attempts"] >= max_attempts:
+            connection.execute(update(delivery).where(delivery.c.delivery_id == item["delivery_id"]).values(
+                status="failed", last_error=item["last_error"] or "Delivery attempt limit reached"))
             return True
         attempt = item["attempts"] + 1
         connection.execute(update(delivery).where(delivery.c.delivery_id == item["delivery_id"]).values(
@@ -74,7 +84,7 @@ def deliver_one(engine, sender=send_push):
         response = getattr(exc, "response", None)
         code = getattr(response, "status_code", None)
         error = f"HTTP {code}" if code is not None else type(exc).__name__
-        outcome = "failed" if code in (404, 410) or attempt >= get_settings().notification_max_attempts else "pending"
+        outcome = "failed" if code in (404, 410) or attempt >= max_attempts else "pending"
         log.warning("Push delivery %s attempt %s: %s", item["delivery_id"], attempt, error)
     with engine.begin() as connection:
         # Cancellation or another lease must not be overwritten by a stale response.
