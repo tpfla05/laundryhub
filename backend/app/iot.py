@@ -53,7 +53,7 @@ class Observation(BaseModel):
     boot_id: str = Field(alias="bootId", min_length=1, max_length=64)
     event_id: str = Field(alias="eventId", min_length=1, max_length=80)
     measured_at: datetime = Field(alias="measuredAt")
-    event: Literal["start", "spin", "end", "cleared"] | None = None
+    event: Literal["start", "rinse", "spin", "end", "cleared"] | None = None
     features: dict[str, float] | None = None
 
     @field_validator("measured_at")
@@ -147,7 +147,7 @@ def apply_observation(connection, row, state, boot, when, event=None, features=N
         active = active_cycle(connection, device_id)
     if event == "cleared" and active is None:
         connection.execute(update(device).where(device.c.device_id == device_id).values(status="available"))
-    stage = "spin" if event == "spin" else "end" if event == "end" else None
+    stage = event if event in ("rinse", "spin", "end") else None
     if features is not None and active:
         bundle = get_bundle()
         prediction, confidence = predict(features)
