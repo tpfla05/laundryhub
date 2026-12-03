@@ -117,7 +117,7 @@ Swagger에서 확인할 때는 **Authorize**에 `$seed.token`의 값을 입력�
 
 - 학습과 추론 모두 축별 표준편차, 벡터 크기의 표준편차/IQR, 6개 주파수 대역 비율을 사용합니다. 원본 정수 단위도 동일해야 합니다.
 - 기본 60초 구간, 다음 단계 확률 0.5 이상을 2개 연속 구간에서 확인하면 `wash → rinse → spin → end`로 전진합니다. 데이터 공백은 연속 확인을 끊습니다.
-- 시작은 펌웨어 START 이벤트로 확정합니다. 펌웨어 SPIN/END 이벤트도 실제 관측 이벤트로 반영합니다.
+- 시작은 펌웨어 START 이벤트로 확정합니다. 펌웨어 SPIN/END 이벤트도 실제 관측 이벤트로 반영합니다. 외부 분석기가 관측 API로 `rinse` 이벤트를 보내면 모델 없이도 헹굼 단계를 반영합니다.
 - 잔여 시간은 학습 라벨의 단계별 남은 시간 중앙값으로 보정합니다. 예상 시각 경과만으로 종료시키지 않습니다. 실측 오차 보장은 별도 현장 검증 대상입니다.
 - 모델이 없으면 원본/펌웨어 이벤트는 수신하지만 AI 단계와 예상 시간을 만들어 내지 않습니다. `/health/ready`의 `model`은 `false`입니다.
 - 모델은 로컬 관리자가 제공한 신뢰할 수 있는 파일만 사용합니다. 학습·실행 scikit-learn 버전은 같아야 하며 번들에서 검사합니다. [scikit-learn 모델 저장 안내](https://scikit-learn.org/stable/model_persistence)
@@ -199,7 +199,7 @@ FastAPI 시작 시 발송 워커가 함께 실행됩니다. 발송할 때마다 
 | `POST /api/notifications/requests` | `{machineId,cycleId?}` 실행 사이클 종료 알림 신청 |
 | `DELETE /api/notifications/requests?machineId=washer-01` | 해당 사용자 신청 취소 |
 
-관측 `event`는 `start,spin,end,cleared` 중 하나입니다. `features`는 번들의 정확한 특징 열을 가진 유한 숫자 객체입니다. `measuredAt`, `receivedAt`, 원본 요청의 `X-Received-At`은 시간대를 포함한 ISO 8601 형식입니다. 미래 30초 초과 시각은 거부합니다. 관측 중복 키와 오래된 상태는 DB에서 처리합니다. 원본 4MiB 초과 요청은 거부합니다. DB는 추론용 원본 버퍼 1일·중복 기록 7일을 기기 수신 시 정리하며, 전체 원본 아카이브는 기존 수집 서버에 남습니다.
+관측 `event`는 `start,rinse,spin,end,cleared` 중 하나입니다. `features`는 번들의 정확한 특징 열을 가진 유한 숫자 객체입니다. `measuredAt`, `receivedAt`, 원본 요청의 `X-Received-At`은 시간대를 포함한 ISO 8601 형식입니다. 미래 30초 초과 시각은 거부합니다. 관측 중복 키와 오래된 상태는 DB에서 처리합니다. 원본 4MiB 초과 요청은 거부합니다. DB는 추론용 원본 버퍼 1일·중복 기록 7일을 기기 수신 시 정리하며, 전체 원본 아카이브는 기존 수집 서버에 남습니다.
 
 ## 검증
 
