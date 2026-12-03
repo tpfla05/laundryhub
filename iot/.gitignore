@@ -1,10 +1,13 @@
 # 비밀값 (*.example.* 예시 파일만 올림)
 laundry_sensor/secrets.h
 raw_data_collect/secrets.h
+feature_sensor/secrets.h
+feature_only/secrets.h
 server_config.py
 
 # 수집 데이터와 서버 상태 (원본이 커서 올리지 않음)
 data/
+demo_data/
 *.bin
 *.zip
 __pycache__/
