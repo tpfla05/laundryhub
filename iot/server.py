@@ -1,5 +1,13 @@
 """
-런드리허브 수집 서버 (v8 - 생존 신호의 전송 실패 기록 저장)
+런드리허브 수집·판정 서버 (v9 - 특징값 수신 + 실시간 단계 판정 + 현황 페이지)
+
+v9에서 더한 것 (자세한 내용은 realtime.py 맨 위 설명)
+  POST /feat   펌웨어(feature_sensor fs-1.0) 특징값 JSON → 저장 + 실시간 판정 (judge.py, 모델은 ai/models/rf_ens.joblib)
+  POST /raw    원본은 예전처럼 저장하고, 같은 특징값을 서버에서 다시 계산해 펌웨어 값과 비교 (featcheck.csv)
+  GET  /       현황 페이지 (센서별 현재 단계, 사이클 기록, 펌웨어 계산 검증) — 5초마다 새로고침
+  GET  /status 현황 JSON
+  판정 사건은 설정(BACKEND_URL)이 있으면 백엔드 POST /api/iot/observations로도 보냄
+  필요한 파일: 같은 폴더의 realtime.py, judge.py, fw_features.py + ai 폴더(compare_models.py 등, models/rf_ens.joblib)
 
 저장 위치 (server.py를 실행한 폴더 기준, 날짜 = 서버가 받은 시각)
   data/<YYYY-MM-DD>/
@@ -100,6 +108,7 @@ import sys
 import threading
 import zlib
 from collections import deque
+from pathlib import Path
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -128,6 +137,9 @@ HB_TX_FIELDS = ["tx_req", "tx_ok", "wifi_fail", "conn_fail", "body_timeout", "bo
                 "last_err", "last_err_ago_s", "last_err_rssi", "last_err_bytes", "tls_err", "min_heap",
                 "tls_new", "reuse_drop", "post_retry"]
 HB_FIELDS += HB_TX_FIELDS
+# 특징값 펌웨어(fs-1.0) 상태. 예전 펌웨어는 빈 값
+HB_FEAT_FIELDS = ["feat_ok", "feat_q", "feat_drop", "feat_busy", "feat_fail_min", "feat_ms_max"]
+HB_FIELDS += HB_FEAT_FIELDS
 HB_EXTRA = HB_FIELDS[12:]
 
 # 원본 형식 (펌웨어 lh-5.0과 같아야 함)
@@ -140,6 +152,27 @@ BOOT_PREFIX = struct.Struct("<I")            # 저장할 때 묶음 앞에 붙�
 STORED_SIZE = BOOT_PREFIX.size + REC_SIZE    # 1228바이트
 REC_MAGIC = 0x484C
 EV_NAMES = {1: "START", 2: "SPIN", 3: "END", 4: "BOOT"}
+
+# 실시간 판정 설정 (server_config.py에 없으면 기본값)
+HERE = Path(__file__).resolve().parent
+JUDGE = getattr(_cfg, "JUDGE", True)                          # False면 판정 없이 수집만
+AI_DIR = getattr(_cfg, "AI_DIR", str(HERE.parent / "ai"))     # compare_models.py, models/rf_ens.joblib가 있는 폴더
+MODEL_PATH = getattr(_cfg, "MODEL_PATH", None)                # 없으면 AI_DIR/models/rf_ens.joblib
+JUDGE_SOURCE = getattr(_cfg, "JUDGE_SOURCE", "fw")            # "fw" 펌웨어 특징값 / "raw" 원본으로 다시 계산한 값
+START_MODE = getattr(_cfg, "START_MODE", "shock")             # "shock" 충격+동작 / "rule" rms 규칙만
+SHOCK_RATIO = getattr(_cfg, "SHOCK_RATIO", 8)
+CHECK_FEATURES = getattr(_cfg, "CHECK_FEATURES", True)        # 원본으로 펌웨어 특징값 검증
+BACKEND_URL = getattr(_cfg, "BACKEND_URL", "")                # 예: "http://127.0.0.1:3000" (비우면 안 보냄)
+BACKEND_TOKEN = getattr(_cfg, "BACKEND_TOKEN", "")            # 백엔드 .env의 IOT_TOKEN
+rt = None                                                     # realtime.Realtime (main에서 만듦)
+SIM_CLOCK = os.environ.get("LH_SIM_CLOCK") == "1"             # 시험용: X-Sim-Time 헤더를 받은 시각으로 씀 (평소엔 꺼짐)
+
+
+def now_iso(handler):
+    """받은 시각 (시험 모드면 X-Sim-Time 헤더)."""
+    if SIM_CLOCK and handler.headers.get("X-Sim-Time"):
+        return datetime.fromisoformat(handler.headers["X-Sim-Time"]).isoformat(timespec="milliseconds")
+    return datetime.now().isoformat(timespec="milliseconds")
 
 latest = {}      # 기기별 마지막으로 저장한 요약값
 latest_hb = {}   # 기기별 마지막 생존 신호
@@ -400,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
-        if path not in ("/data", "/heartbeat", "/raw"):
+        if path not in ("/data", "/heartbeat", "/raw", "/feat"):
             self.send_error(404)
             return
         if TOKEN and self.headers.get("X-Token") != TOKEN:
@@ -409,6 +442,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/data":
             self._handle_data()
+        elif path == "/feat":
+            self._handle_feat()
         elif path == "/raw":
             self._handle_raw()
         else:
@@ -421,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
             if not device:
                 raise ValueError("X-Device header missing")
             body = self._read_body()
-            received_at = datetime.now().isoformat(timespec="milliseconds")
+            received_at = now_iso(self)
             boot, now_ms, events, recs, bad = parse_raw(body)
         except (ValueError, struct.error) as e:
             m = re.match(r"length (\d+) != (\d+)", str(e))
@@ -517,6 +552,41 @@ class Handler(BaseHTTPRequestHandler):
             msg += f"  (사이클 진행 중, #{cycle_now[device]['start_seq']}부터)"
         print(msg, flush=True)
         self._reply(200, b"OK", "text/plain")
+        if rt is not None and recs:
+            try:
+                rt.on_raw(device, boot, now_ms, recs, received_at)
+            except Exception as e:                       # 판정 쪽 문제로 수집이 멈추지 않게
+                print(f"[판정 오류] 원본 처리: {type(e).__name__}: {e}", flush=True)
+
+    def _handle_feat(self):
+        device = self.headers.get("X-Device", "")
+        try:
+            data = json.loads(self._read_body())
+            device = str(data.get("device") or device)
+            if not device:
+                raise ValueError("device missing")
+            received_at = now_iso(self)
+        except (ValueError, KeyError, TypeError) as e:
+            print(f"[거부] 잘못된 특징값: {e} ({device or '?'}, {self._client_ip()})", flush=True)
+            self._send_error_quiet(400, f"bad feat: {e}")
+            return
+        if rt is None:
+            self._reply(200, b"OK", "text/plain")
+            return
+        try:
+            n_sec, n_ten, n_min = rt.on_feat(device, data, received_at)
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            print(f"[거부] 특징값 형식 오류: {e} ({device})", flush=True)
+            self._send_error_quiet(400, f"bad feat: {e}")
+            return
+        except Exception as e:
+            print(f"[판정 오류] 특징값 처리: {type(e).__name__}: {e} ({device})", flush=True)
+            self._reply(200, b"OK", "text/plain")       # 저장 이후 판정 쪽 오류 → 다시 보내도 소용없으니 받은 걸로
+            return
+        drop = data.get("drop") or []
+        extra = f"  버림 {drop}" if any(drop[:3]) else ""
+        print(f"{received_at[11:19]}  {device}({data.get('fw', '?')})  특징 1초 {n_sec} · 10초 {n_ten} · 1분 {n_min}{extra}", flush=True)
+        self._reply(200, b"OK", "text/plain")
 
     def _handle_data(self):
         try:
@@ -590,6 +660,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400, f"bad data: {e}")
             return
 
+        if rt is not None:
+            rt.on_heartbeat(hb["device"], data)
         with lock:
             save_csv(day_file(received_at, hb["device"], "heartbeat"), HB_FIELDS, [hb])
             latest_hb[hb["device"]] = hb
@@ -623,7 +695,15 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(200)
 
     def do_GET(self):
-        if self.path.split("?")[0] != "/latest":
+        path = self.path.split("?")[0]
+        if path == "/" and rt is not None:
+            self._reply(200, rt.page(), "text/html; charset=utf-8")
+            return
+        if path == "/status" and rt is not None:
+            body = json.dumps(rt.status(), ensure_ascii=False, default=str).encode("utf-8")
+            self._reply(200, body, "application/json; charset=utf-8")
+            return
+        if path != "/latest":
             self.send_error(404)
             return
         with lock:
@@ -636,7 +716,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"ESP32 SERVER_BASE: {PUBLIC_URL}  (원본 /raw, 생존 신호 /heartbeat, 예전 요약값 /data)")
+    if JUDGE:
+        sys.path.insert(0, str(HERE))
+        import realtime
+        rt = realtime.Realtime(DATA_DIR, AI_DIR, MODEL_PATH, source=JUDGE_SOURCE, start_mode=START_MODE,
+                               shock_ratio=SHOCK_RATIO, check=CHECK_FEATURES,
+                               backend_url=BACKEND_URL, backend_token=BACKEND_TOKEN)
+        if SIM_CLOCK:
+            rt.clock = lambda: getattr(rt, "last_rx", datetime.now())
+            print("[시험 모드] X-Sim-Time 헤더를 받은 시각으로 씀", flush=True)
+    print(f"ESP32 SERVER_BASE: {PUBLIC_URL}  (특징값 /feat, 원본 /raw, 생존 신호 /heartbeat, 예전 요약값 /data)")
+    print(f"현황 페이지: http://localhost:{PORT}/  (ngrok 주소로도 열림)")
     print(f"서버 시작: 포트 {PORT}  (종료: Ctrl+C)")
     print(f"토큰 검사: {'사용 (X-Token 헤더 필요)' if TOKEN else '사용 안 함'}")
     print(f"저장 위치: {os.path.abspath(os.path.join(DATA_DIR, '<날짜>'))}  (분석용 변환: python raw_to_csv.py)\n", flush=True)
