@@ -66,8 +66,10 @@ class Model:
     def __init__(self, ai_dir, model_path=None):
         import joblib
         ai_dir = Path(ai_dir).resolve()
-        if str(ai_dir) not in sys.path:
-            sys.path.insert(0, str(ai_dir))       # 모델 안의 compare_models.AveragedForests를 불러오려면 필요
+        # 모델 안에는 "compare_models.AveragedForests"라는 이름만 들어 있음 → 같은 클래스를 둔 phase_model로 연결
+        # (ai 폴더의 실험 코드 compare_models.py, train_transitions.py 없이 열림)
+        import phase_model
+        sys.modules.setdefault("compare_models", phase_model)
         path = Path(model_path) if model_path else ai_dir / "models" / "rf_ens.joblib"
         self.bundle = joblib.load(path)
         self.path = path
