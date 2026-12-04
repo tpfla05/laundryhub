@@ -18,20 +18,17 @@ server.py가 부르는 것
   <기기>_featcheck.csv   펌웨어 값 vs 원본으로 다시 계산한 값 (기록마다 최대 상대오차)
 """
 import csv
-import json
 import os
-import queue
 import struct
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections import deque
 from datetime import datetime, timedelta
 
 import numpy as np
 
 import fw_features as F
+from backend_link import Backend  # noqa: F401  (demo_replay.py가 realtime.Backend로 씀)
 
 REC_HEAD = struct.Struct("<HBBIIIHHI")
 SEC_FIELDS = ["est_pc_time", "boot_id", "seq", "rms", "peak"]
@@ -39,7 +36,6 @@ TEN_FIELDS = ["est_pc_time", "boot_id", "seq", "fs", "spin", "rinse"]
 MIN_FIELDS = ["est_pc_time", "boot_id", "seq", "fs"] + F.MINUTE_COLUMNS
 JUDGE_FIELDS = ["time", "cycle", "event", "text", "source", "logged_at"]
 CHECK_FIELDS = ["est_pc_time", "boot_id", "kind", "seq", "max_rel", "worst"]
-BACKEND_EVENTS = {"start": "start", "rinse": "rinse", "spin": "spin", "end": "end"}   # 고속탈수(high)는 보내지 않음
 CHECK_KEEP = 4000          # 기기별로 기억할 펌웨어/원본 기록 수 (비교용)
 REF_JUMP = 120             # 원본 묶음이 이만큼 앞서가도 빈 번호가 안 채워지면 건너뜀
 
@@ -84,65 +80,9 @@ class RefStream:
         return out
 
 
-class Backend:
-    """판정 사건 → 백엔드 POST /api/iot/observations (뒤에서 차례로, 실패하면 다시)."""
-
-    def __init__(self, url, token):
-        self.url = url.rstrip("/") + "/api/iot/observations" if url else ""
-        self.token = token
-        self.q = queue.Queue()
-        self.log = deque(maxlen=20)
-        self.sent = self.failed = 0
-        self.last_at = {}                    # 기기별 마지막으로 보낸 시각 (백엔드는 같거나 이른 시각을 stale로 버림)
-        if self.url:
-            threading.Thread(target=self._run, daemon=True).start()
-
-    def send(self, device, event, t, cycle_id):
-        if not self.url or event not in BACKEND_EVENTS:
-            return
-        t = t.replace(microsecond=0)
-        last = self.last_at.get(device)
-        if last is not None and t <= last:   # 예: 탈수와 종료가 같은 시각 → 1초씩 뒤로 밀어서 보냄
-            t = last + timedelta(seconds=1)
-        self.last_at[device] = t
-        body = {"device": device, "bootId": "laundryhub-judge",
-                "eventId": f"{device}-{t.strftime('%Y%m%d')}-{cycle_id}-{event}",
-                "measuredAt": t.astimezone().isoformat(timespec="seconds"),
-                "event": BACKEND_EVENTS[event]}
-        self.q.put(body)
-
-    def _run(self):
-        while True:
-            body = self.q.get()
-            for attempt in range(5):
-                try:
-                    req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST",
-                                                 headers={"Content-Type": "application/json", "X-Token": self.token})
-                    with urllib.request.urlopen(req, timeout=10) as r:
-                        text = r.read(200).decode(errors="replace")
-                        result = f"{r.status} {text}"
-                    if '"stale"' in text:
-                        result += "  [경고] 백엔드가 이전 시각이라 버림 (단계 반영 안 됨)"
-                    self.sent += 1
-                    break
-                except urllib.error.HTTPError as e:
-                    result = f"HTTP {e.code} {e.read(200).decode(errors='replace')}"
-                    if 400 <= e.code < 500:          # 형식 문제 → 다시 보내도 같음
-                        self.failed += 1
-                        break
-                except OSError as e:
-                    result = f"연결 실패 {e}"
-                time.sleep(min(60, 5 * 2 ** attempt))
-            else:
-                self.failed += 1
-            line = f"{datetime.now():%H:%M:%S} {body['device']} {body['event']} → {result}"
-            self.log.append(line)
-            print(f"[백엔드] {line}", flush=True)
-
-
 class Realtime:
     def __init__(self, data_dir, ai_dir, model_path=None, source="fw", start_mode="shock", shock_ratio=8.0,
-                 check=True, backend_url="", backend_token=""):
+                 check=True, backend_url="", backend_token="", backend=None):
         self.data_dir, self.source, self.check = data_dir, source, check
         self.clock = datetime.now            # 재생·시험 모드에서 바꿔 씀 (현황 페이지의 '지금', 판정까지 걸린 시간)
         self.banner = ""                     # 현황 페이지 제목 옆 표시 (재생 모드 안내)
@@ -152,7 +92,7 @@ class Realtime:
         self.fw_store, self.ref_store, self.check_rows = {}, {}, {}
         self.feat_info, self.hb_info = {}, {}
         self.events = deque(maxlen=60)
-        self.backend = Backend(backend_url, backend_token)
+        self.backend = backend if backend is not None else Backend(backend_url, backend_token)
         self.model, self.model_error = None, None
         try:
             import judge as J
@@ -163,7 +103,7 @@ class Realtime:
         except Exception as e:                           # 모델이 없어도 수집은 계속
             self.model_error = f"{type(e).__name__}: {e}"
             print(f"[알림] 판정 모델을 못 불러옴 - 판정 없이 수집만 함 ({self.model_error})", flush=True)
-        if self.backend.url:
+        if self.backend.url and backend is None:           # server.py가 만든 것을 받으면 거기서 이미 출력함
             print(f"백엔드 전송: {self.backend.url}", flush=True)
 
     # ------------------------------------------------ 공통
@@ -307,6 +247,7 @@ class Realtime:
                    "start_mode": self.start_mode, "shock_ratio": self.shock_ratio,
                    "model": str(self.model.path) if self.model else None, "model_error": self.model_error,
                    "backend": {"url": self.backend.url, "sent": self.backend.sent, "failed": self.backend.failed,
+                               "pending": self.backend.pending(), "retrying": self.backend.retrying,
                                "log": list(self.backend.log)},
                    "devices": {}, "events": list(self.events)[-30:]}
             for d in devices:
@@ -375,7 +316,7 @@ async function load(){
   <tr><td>지난 사이클</td><td>${done}</td></tr></table></div>`}
  document.getElementById("grid").innerHTML=html||'<div class="muted">아직 받은 특징값이 없어요</div>';
  document.getElementById("events").innerHTML=s.events.slice().reverse().map(e=>`<div>${e.time.slice(11,19)} <b>${esc(e.device)}</b> ${esc(e.text)} <span class="muted">(판정 ${e.logged_at.slice(11,19)})</span></div>`).join("")||'<div class="muted">없음</div>';
- const b=s.backend;document.getElementById("backend").innerHTML=b.url?`<div>${esc(b.url)} · 성공 ${b.sent} · 실패 ${b.failed}</div>`+b.log.slice().reverse().map(x=>`<div>${esc(x)}</div>`).join(""):'<div class="muted">꺼짐 (server_config.py의 BACKEND_URL)</div>';
+ const b=s.backend;document.getElementById("backend").innerHTML=b.url?`<div>${esc(b.url)} · 성공 ${b.sent} · 실패 ${b.failed} · 대기 ${b.pending}${b.retrying?" · 다시 보내는 중: "+esc(b.retrying):""}</div>`+b.log.slice().reverse().map(x=>`<div>${esc(x)}</div>`).join(""):'<div class="muted">꺼짐 (server_config.py의 BACKEND_URL)</div>';
 }
 load();setInterval(load,5000);
 </script></body></html>"""

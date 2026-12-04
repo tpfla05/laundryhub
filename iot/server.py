@@ -165,6 +165,7 @@ CHECK_FEATURES = getattr(_cfg, "CHECK_FEATURES", True)        # 원본으로 펌
 BACKEND_URL = getattr(_cfg, "BACKEND_URL", "")                # 예: "http://127.0.0.1:3000" (비우면 안 보냄)
 BACKEND_TOKEN = getattr(_cfg, "BACKEND_TOKEN", "")            # 백엔드 .env의 IOT_TOKEN
 rt = None                                                     # realtime.Realtime (main에서 만듦)
+backend = None                                                # backend_link.Backend (BACKEND_URL이 있을 때 main에서 만듦)
 SIM_CLOCK = os.environ.get("LH_SIM_CLOCK") == "1"             # 시험용: X-Sim-Time 헤더를 받은 시각으로 씀 (평소엔 꺼짐)
 
 
@@ -250,6 +251,17 @@ def parse_item(device, fw, received_at, it):
         "samples": int(it["samples"]),
         "fifo_full": int(it.get("fifo_full", 0)),
     }
+
+
+def feat_is_fresh(data, received_at):
+    """특징값 중 가장 최근 1초 기록이 받기 전 FRESH_S초 안에 측정한 것인지 (밀려서 늦게 온 묶음은 생존으로 안 침)"""
+    from backend_link import FRESH_S
+    try:
+        last_ms = max(int(r[1]) for r in data.get("sec", []))
+        age_s = (int(data["now_ms"]) - last_ms) / 1000
+    except (ValueError, KeyError, TypeError, IndexError):
+        return False
+    return -5 <= age_s <= FRESH_S
 
 
 def parse_heartbeat(data, received_at):
@@ -570,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
             print(f"[거부] 잘못된 특징값: {e} ({device or '?'}, {self._client_ip()})", flush=True)
             self._send_error_quiet(400, f"bad feat: {e}")
             return
+        if backend is not None and feat_is_fresh(data, received_at):
+            backend.beat(device)                     # 펌웨어 생존 신호는 30분마다라, 30초마다 오는 특징값으로 살아 있음을 알림
         if rt is None:
             self._reply(200, b"OK", "text/plain")
             return
@@ -662,6 +676,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if rt is not None:
             rt.on_heartbeat(hb["device"], data)
+        if backend is not None:
+            ok = data.get("sensor_ok", True)         # 칸이 없는 펌웨어는 정상으로 봄 (CSV 기록은 예전대로)
+            backend.beat(hb["device"], ok in (True, 1, "1", "true"))
         with lock:
             save_csv(day_file(received_at, hb["device"], "heartbeat"), HB_FIELDS, [hb])
             latest_hb[hb["device"]] = hb
@@ -716,12 +733,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(HERE))
+    if BACKEND_URL:
+        from backend_link import Backend
+        backend = Backend(BACKEND_URL, BACKEND_TOKEN)
+        print(f"백엔드 전송: {BACKEND_URL}  (판정 사건·생존 신호)", flush=True)
     if JUDGE:
-        sys.path.insert(0, str(HERE))
         import realtime
         rt = realtime.Realtime(DATA_DIR, AI_DIR, MODEL_PATH, source=JUDGE_SOURCE, start_mode=START_MODE,
                                shock_ratio=SHOCK_RATIO, check=CHECK_FEATURES,
-                               backend_url=BACKEND_URL, backend_token=BACKEND_TOKEN)
+                               backend_url=BACKEND_URL, backend_token=BACKEND_TOKEN,
+                               backend=backend)
         if SIM_CLOCK:
             rt.clock = lambda: getattr(rt, "last_rx", datetime.now())
             print("[시험 모드] X-Sim-Time 헤더를 받은 시각으로 씀", flush=True)
