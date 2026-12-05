@@ -7,6 +7,10 @@ from app.config import get_settings
 
 @lru_cache
 def get_engine() -> Engine:
+    return create_mysql_engine(get_settings().db_name)
+
+
+def create_mysql_engine(database: str | None) -> Engine:
     settings = get_settings()
     password = settings.db_password.get_secret_value()
     if not settings.db_user or not password:
@@ -18,7 +22,7 @@ def get_engine() -> Engine:
         password=password,
         host=settings.db_host,
         port=settings.db_port,
-        database=settings.db_name,
+        database=database,
         query={"charset": "utf8mb4"},
     )
     return create_engine(

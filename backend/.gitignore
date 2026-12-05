@@ -5,3 +5,5 @@ __pycache__/
 .env.*
 !.env.example
 .pytest_cache/
+models/*.joblib
+*.pem
