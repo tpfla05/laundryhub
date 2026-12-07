@@ -23,7 +23,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime, timedelta
 
-BACKEND_EVENTS = {"start": "start", "rinse": "rinse", "spin": "spin", "end": "end"}   # 고속탈수(high)는 보내지 않음
+BACKEND_EVENTS = {"start": "start", "rinse": "rinse", "spin": "spin", "high": "high", "end": "end"}
 RETRY_MAX_S = 30            # 사건 재시도 간격 최대
 FRESH_S = 90                # 측정 후 이 시간 안에 받은 특징값만 생존으로 침 (server.py에서 씀)
 

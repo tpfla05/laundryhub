@@ -58,7 +58,8 @@ ADXL345 ─ ESP32(fs-1.1) ──POST /feat (특징값, 30초마다)──▶ ngr
 - 판정 입력은 펌웨어 특징값(`JUDGE_SOURCE = "fw"`). 원본이 오면 서버가 같은 값을 다시 계산해 비교하고 `data/<날짜>/<기기>_featcheck.csv`에 남깁니다. 펌웨어 계산이 이상하면 `JUDGE_SOURCE = "raw"`로 바꿔 원본 기준으로 판정할 수 있습니다.
 - 현황 페이지: `http://localhost:8000/` (ngrok 주소로도 열림). 센서별 현재 단계, 사이클 기록, 단계 확률, 펌웨어 계산 검증, 판정 기록.
 - 판정 기록: `data/<날짜>/<기기>_judge.csv`, 특징값: `<기기>_feat_sec.csv`, `_feat_ten.csv`, `_feat_min.csv`
-- 백엔드 전송: `server_config.py`에 `BACKEND_URL`, `BACKEND_TOKEN`(백엔드 `.env`의 `IOT_TOKEN`)을 넣으면 사건을 `POST /api/iot/observations`로 보냅니다 (`start`, `rinse`, `spin`, `end`. 고속탈수는 안 보냄). 센서 생존 신호(30분마다)와 최근 측정한 특징값(30초마다)을 받을 때 `POST /api/iot/heartbeat`도 보냅니다. `JUDGE = False`여도 보냅니다. 센서 이름(`DEVICE_NAME`)이 그대로 백엔드 세탁기 이름이 되므로, 붙인 세탁기 번호에 맞춥니다
+- 백엔드 전송: `server_config.py`에 `BACKEND_URL`, `BACKEND_TOKEN`(백엔드 `.env`의 `IOT_TOKEN`)을 넣으면 사건을 `POST /api/iot/observations`로 보냅니다 (`start`, `rinse`, `spin`, `high`, `end`). 백엔드는 `high`(고속탈수) 시각에 `HIGH_SPIN_REMAINING_SECONDS`(기본 360초)를 더해 예상 종료시간을 갱신합니다. 세탁 완료는 `end`를 받으면 처리합니다.
+- 센서 생존 신호(30분마다)와 최근 측정한 특징값(30초마다)을 받을 때 `POST /api/iot/heartbeat`도 보냅니다. `JUDGE = False`여도 보냅니다. 센서 이름(`DEVICE_NAME`)이 그대로 백엔드 세탁기 이름이 되므로, 붙인 세탁기 번호에 맞춥니다.
 - 판정 규칙은 `judge.py` 맨 위 설명
 
 ## 서버 실행

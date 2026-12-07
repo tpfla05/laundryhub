@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     campus_radius_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     iot_token: SecretStr = SecretStr("")
     device_offline_seconds: int = Field(default=180, ge=30)
+    high_spin_remaining_seconds: int = Field(default=360, gt=0)
     model_path: Path = Path(__file__).resolve().parents[1] / "models" / "phases.joblib"
     vapid_public_key: str = ""
     vapid_private_key: SecretStr = SecretStr("")
