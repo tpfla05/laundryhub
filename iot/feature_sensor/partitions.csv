@@ -1,7 +1,0 @@
-# 런드리허브 lh-5.0 파티션 (4MB 플래시)
-# rawbuf = 원본 링버퍼 (약 2.4MB, 1초 묶음 약 1,800개 = 약 30분치)
-# Name,    Type, SubType,  Offset,   Size
-nvs,       data, nvs,      0x9000,   0x5000
-app0,      app,  factory,  0x10000,  0x180000
-rawbuf,    data, 0x40,     0x190000, 0x260000
-coredump,  data, coredump, 0x3F0000, 0x10000
