@@ -1,8 +1,5 @@
 *
 !.gitignore
-!spectral_features.py
-!6_train_phases_random_forest_xyz.py
-!7_train_phases_xgboost_xyz.py
 !train_phases_60s.py
 !models/
 !models/rf_ens.joblib
